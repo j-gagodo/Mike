@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Realistic VR Villa</title>
+    <meta name="description" content="Realistic VR Villa with Fence, Garage, and Pool">
+    <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+    <script
+        src="https://unpkg.com/aframe-environment-component@1.5.0/dist/aframe-environment-component.min.js"></script>
+    <script>
+        AFRAME.registerComponent('vehicle', {
+            schema: {
+                autoCenter: { type: 'boolean', default: true },
+                autoGround: { type: 'boolean', default: true },
+                groundY: { type: 'number', default: 0 },
+                yOffset: { type: 'number', default: 0 }
+            },
+            init: function () {
+                console.log('Vehicle initialized');
+                this.onModelLoaded = this.onModelLoaded.bind(this);
+                this.el.addEventListener('model-loaded', this.onModelLoaded);
+                // Also check immediately and after delays
+                setTimeout(this.onModelLoaded, 50);
+                setTimeout(this.onModelLoaded, 300);
+                setTimeout(this.onModelLoaded, 600);
+            },
+            remove: function () {
+                this.el.removeEventListener('model-loaded', this.onModelLoaded);
+            },
+            onModelLoaded: function () {
+                var el = this.el;
+                var self = this;
+
+                function groundVehicle() {
+                    // Try to get the model object
+                    var obj = el.getObject3D('mesh');
+                    if (!obj) {
+                        obj = el.getObject3D('model');
+                    }
+                    if (!obj) {
+                        // Try to find any 3D object
+                        el.object3D.traverse(function (child) {
+                            if (child.type === 'Group' || child.type === 'Mesh') {
+                                obj = child;
+                            }
+                        });
+                    }
+
+                    if (!obj) {
+                        return; // Model not ready yet
+                    }
+
+                    try {
+                        // Force update matrices
+                        el.object3D.updateMatrixWorld(true);
+                        obj.updateMatrixWorld(true);
+
+                        // Get bounding box
+                        var box = new THREE.Box3();
+                        box.setFromObject(obj);
+
+                        // Check if box is valid
+                        if (!box.isEmpty() && isFinite(box.min.y) && isFinite(box.max.y)) {
+                            // Compute center and bottom in the element's local coordinates
+                            // box is in world coordinates, so convert points to local using worldToLocal
+                            if (self.data.autoCenter) {
+                                var centerWorld = new THREE.Vector3();
+                                box.getCenter(centerWorld);
+                                var centerLocal = centerWorld.clone();
+                                el.object3D.worldToLocal(centerLocal);
+                                if (isFinite(centerLocal.x)) {
+                                    el.object3D.position.x = -centerLocal.x;
+                                }
+                                if (isFinite(centerLocal.z)) {
+                                    el.object3D.position.z = -centerLocal.z;
+                                }
+                                // Recalculate box after moving
+                                el.object3D.updateMatrixWorld(true);
+                                obj.updateMatrixWorld(true);
+                                box.setFromObject(obj);
+                            }
+
+                            if (self.data.autoGround) {
+                                // Compute how much to move the element in world units so the model bottom sits at groundY
+                                var bottomWorldY = box.min.y;
+                                var delta = self.data.groundY - bottomWorldY + (self.data.yOffset || 0);
+                                // Apply delta to the element's local position Y. Parent assumed unrotated/unscaled.
+                                el.object3D.position.y += delta;
+                                console.log('Vehicle grounded - bottomWorldY:', bottomWorldY, 'groundY:', self.data.groundY, 'deltaY applied:', delta, 'new localY:', el.object3D.position.y);
+                            }
+                        }
+                    } catch (e) {
+                        console.error('Error in vehicle component:', e);
+                    }
+                }
+
+                groundVehicle();
+            }
+        });
+        AFRAME.registerComponent('water-animation', {
+            schema: {
+                speed: { type: 'number', default: 0.1 }
+            },
+            init: function () {
+                var el = this.el;
+                var self = this;
+                function setupWater() {
+                    var mesh = el.getObject3D('mesh');
+                    if (!mesh) {
+                        setTimeout(setupWater, 100);
+                        return;
+                    }
+                    var material = mesh.material;
+                    if (!material) return;
+                    if (!material.map) {
+                        var canvas = document.createElement('canvas');
+                        canvas.width = 512;
+                        canvas.height = 512;
+                        var ctx = canvas.getContext('2d');
+                        ctx.fillStyle = '#1E90FF';
+                        ctx.fillRect(0, 0, 512, 512);
+                        ctx.fillStyle = '#87CEFA';
+                        for (var i = 0; i < 50; i++) {
+                            var x = Math.random() * 512;
+                            var y = Math.random() * 512;
+                            var w = Math.random() * 100 + 20;
+                            var h = Math.random() * 10 + 2;
+                            ctx.fillRect(x, y, w, h);
+                        }
+                        var texture = new THREE.CanvasTexture(canvas);
+                        texture.wrapS = THREE.RepeatWrapping;
+                        texture.wrapT = THREE.RepeatWrapping;
+                        texture.repeat.set(2, 2);
+                        material.map = texture;
+                        material.needsUpdate = true;
+                    } else {
+                        material.map.wrapS = THREE.RepeatWrapping;
+                        material.map.wrapT = THREE.RepeatWrapping;
+                    }
+                }
+                setTimeout(setupWater, 50);
+            },
+            tick: function (t, dt) {
+                var mesh = this.el.getObject3D('mesh');
+                if (!mesh || !mesh.material) return;
+                var material = mesh.material;
+                if (material.map) {
+                    material.map.offset.y += this.data.speed * (dt / 1000);
+                    material.map.offset.x += this.data.speed * 0.5 * (dt / 1000);
+                }
+            }
+        });
+        // Component to show placeholder and load chair model
+        AFRAME.registerComponent('chair-loader', {
+            init: function () {
+                var el = this.el;
+                var placeholder = el.querySelector('.chair-placeholder');
+                var modelEl = el.querySelector('[gltf-model]') || el.querySelector('a-gltf-model');
+
+                if (placeholder) {
+                    placeholder.setAttribute('visible', 'true');
+                    console.log('Chair placeholder visible at', el.getAttribute('position'));
+                }
+
+                if (modelEl) {
+                    console.log('Found model element, src=', modelEl.getAttribute('src'));
+                    // On model load, hide placeholder
+                    modelEl.addEventListener('model-loaded', function () {
+                        console.log('Chair model loaded');
+                        if (placeholder) {
+                            placeholder.setAttribute('visible', 'false');
+                        }
+                    });
+                } else {
+                    console.warn('No gltf-model found in chair-loader entity');
+                }
+            }
+        });
+        document.addEventListener('DOMContentLoaded', function () {
+            var scene = document.querySelector('a-scene');
+            if (scene) {
+                scene.addEventListener('loaded', function () {
+                    console.log('Scene loaded');
+                });
+                document.querySelectorAll('a-asset-item').forEach(function (asset) {
+                    asset.addEventListener('error', function () {
+                        console.error('Failed to load asset:', asset.id, asset.getAttribute('src'));
+                    });
+                });
+            }
+        });
+    </script>
+</head>
+
+<body>
+    <a-scene renderer="colorManagement: true; antialias: true;">
+        <!-- Assets: 15s timeout so the scene still shows if some local files fail. For full textures/models, run a local server (e.g. npx serve). -->
+        <a-assets timeout="15000">
+            <img id="sky" src="https://cdn.aframe.io/360-image-gallery-boilerplate/img/sechelt.jpg">
+            <img id="house-wall-tex" src="textures/house wall texture.jfif">
+            <img id="pavement-tex" src="textures/pavement texture.jfif">
+            <img id="fence-wall-tex" src="textures/Fence wall texture.jfif">
+            <img id="floor-pavement-tex" src="textures/floor pavement.jfif">
+            <img id="ceiling-tex" src="textures/ceiling design.jfif">
+            <img id="wall-frame-1-tex" src="textures/wall frame 1.jfif">
+            <img id="wall-frame-2-tex" src="textures/wall frame 2.jfif">
+            <img id="wall-frame-3-tex" src="textures/wall frame 3.jfif">
+            <a-mixin id="wall-mat" material="src: #house-wall-tex; repeat: 4 2; roughness: 0.8"></a-mixin>
+            <a-asset-item id="car-model" src="models/car-New.glb"></a-asset-item>
+            <a-asset-item id="chair-model" src="models/modern chairs.glb"></a-asset-item>
+            <a-asset-item id="sofa-model" src="models/sofa_set.glb"></a-asset-item>
+            <a-asset-item id="vilga-bed-model" src="models/bed-New.glb"></a-asset-item>
+            <a-asset-item id="light-bulb-model" src="models/light bulb-New.glb"></a-asset-item>
+            <a-asset-item id="tree-model" src="models/tree.glb"></a-asset-item>
+            <a-asset-item id="smart-fridge-model" src="models/smart_fridge.glb"></a-asset-item>
+            <a-asset-item id="tv-model" src="models/TV.glb"></a-asset-item>
+            <a-asset-item id="toilet-model" src="models/toilet.glb"></a-asset-item>
+        </a-assets>
+
+        <!-- Environment -->
+        <a-entity
+            environment="preset: forest; skyType: atmosphere; lighting: none; ground: none; dressingAmount: 0;"></a-entity>
+
+        <!-- Lighting -->
+        <a-entity light="type: ambient; color: #BBB; intensity: 0.5"></a-entity>
+        <a-entity light="type: directional; color: #FFF; intensity: 0.8; castShadow: true"
+            position="-10 20 10"></a-entity>
+
+        <!-- Camera / Player -->
+        <a-entity id="rig" position="0 0 25" rotation="0 0 0">
+            <a-camera look-controls wasd-controls="acceleration: 50"></a-camera>
+            <a-entity cursor="rayOrigin: mouse"></a-entity>
+            <a-entity laser-controls="hand: right"></a-entity>
+        </a-entity>
+
+
+        <!-- --- SITE PREPARATION --- -->
+
+        <!-- Ground Plane (Main Site Compound) -->
+        <a-plane position="0 0.02 0" rotation="-90 0 0" width="60" height="60"
+            material="src: #pavement-tex; repeat: 20 20; roughness: 0.9"></a-plane>
+
+
+        <!-- Perimeter Fence (40x40m Box) -->
+        <a-entity id="fence">
+            <!-- Back Wall -->
+            <a-box position="0 1.5 -20" width="40" height="3" depth="0.5"
+                material="src: #fence-wall-tex; repeat: 10 1; roughness: 0.8"></a-box>
+            <!-- Left Wall (Height: 3m, Depth: 39.5m centered, butted between front/back walls) -->
+            <a-box position="-20 1.5 0" width="0.5" height="3" depth="39.5"
+                material="src: #fence-wall-tex; repeat: 10 1; roughness: 0.8"></a-box>
+            <!-- Right Wall -->
+            <a-box position="20 1.5 0" width="0.5" height="3" depth="39.5"
+                material="src: #fence-wall-tex; repeat: 10 1; roughness: 0.8"></a-box>
+            <!-- Front Wall (Left Side of Gate) -->
+            <a-box position="-12.125 1.5 20" width="15.75" height="3" depth="0.5"
+                material="src: #fence-wall-tex; repeat: 4 1; roughness: 0.8"></a-box>
+            <!-- Front Wall (Right Side of Gate) -->
+            <a-box position="12.125 1.5 20" width="15.75" height="3" depth="0.5"
+                material="src: #fence-wall-tex; repeat: 4 1; roughness: 0.8"></a-box>
+
+            <!-- Gate Columns -->
+            <a-box position="-4 2 20" width="1" height="4" depth="1" color="#2F4F4F"></a-box>
+            <a-box position="4 2 20" width="1" height="4" depth="1" color="#2F4F4F"></a-box>
+
+            <!-- The Gate (Open details can be added) -->
+            <a-box position="0 1.5 20" width="7.8" height="2.5" depth="0.2" color="#111" opacity="0.9"
+                material="metalness: 0.8; roughness: 0.2"></a-box>
+        </a-entity>
+
+        <!-- Driveway (Higher hierarchy) -->
+        <a-entity id="driveway" position="0 0.04 0">
+            <!-- Main Entrance Path (From Gate Z=20 to House Z=5) -->
+            <a-plane position="0 0.001 12.5" rotation="-90 0 0" width="6" height="15"
+                material="src: #pavement-tex; repeat: 2 5; roughness: 0.9"></a-plane>
+
+            <!-- Fork to Garage (Right Side) -->
+            <!-- Diagonal connection -->
+            <a-plane position="4 0.002 10" rotation="-90 0 -45" width="4" height="8"
+                material="src: #pavement-tex; repeat: 1 2; roughness: 0.9"></a-plane>
+            <!-- Garage Pad -->
+            <a-plane position="8.5 0.003 5" rotation="-90 0 0" width="6" height="10"
+                material="src: #pavement-tex; repeat: 2 3; roughness: 0.9"></a-plane>
+        </a-entity>
+
+        <!-- VILLA STRUCTURE -->
+        <a-entity id="villa" position="0 0 -2">
+
+            <!-- Shared Floor (Bedroom, Living, Kitchen, Washroom) - Exact alignment at x=8.5 -->
+            <a-box position="-2.25 0.1 0" width="21.5" height="0.2" depth="10"
+                material="src: #floor-pavement-tex; repeat: 10 5; roughness: 0.8"></a-box>
+            <!-- Garage Concrete Floor (Starting at x=8.5) -->
+            <a-box position="11.15 0.1 0" width="5.3" height="0.21" depth="10.1" color="#444"></a-box>
+
+            <!-- WALLS (Thickness 0.3) -->
+            <!-- Height: 3.5m -->
+
+            <!-- LIVING ROOM (Center: 0, 0) Size: 6w x 8d -->
+            <!-- Front Wall with Door frame (Butted at x=-2.85 and x=2.85) -->
+            <a-box position="-1.925 1.75 4" width="1.85" height="3.5" depth="0.3" mixin="wall-mat"></a-box>
+            <a-box position="1.925 1.75 4" width="1.85" height="3.5" depth="0.3" mixin="wall-mat"></a-box>
+            <a-box position="0 3 4" width="2" height="1" depth="0.3" mixin="wall-mat"></a-box> <!-- Header -->
+            <!-- Back Wall (Solid / Butted at x=-2.85 and x=2.85) -->
+            <a-box position="0 1.75 -4" width="5.7" height="3.5" depth="0.3" mixin="wall-mat"></a-box>
+
+            <!-- BEDROOM (Left: -6, 0) Size: 10w x 8d (Expanded) -->
+            <!-- Front Wall (Butted at x=-12.85 and x=-3.15) -->
+            <a-box position="-8 1.75 4" width="9.7" height="3.5" depth="0.3" mixin="wall-mat"></a-box>
+            <!-- Back Wall -->
+            <a-box position="-8 1.75 -4" width="9.7" height="3.5" depth="0.3" mixin="wall-mat"></a-box>
+            <!-- Left End Wall -->
+            <a-box position="-13 1.75 0" width="0.3" height="3.5" depth="8.3" mixin="wall-mat"></a-box>
+            <!-- Partition Wall (Bedroom/Living) with Doorway -->
+            <a-box position="-3 1.75 -2.3" width="0.3" height="3.5" depth="3.4"
+                material="src: #house-wall-tex; repeat: 0.25 1.5; roughness: 0.8"></a-box>
+            <a-box position="-3 1.75 2.3" width="0.3" height="3.5" depth="3.4"
+                material="src: #house-wall-tex; repeat: 0.25 1.5; roughness: 0.8"></a-box>
+            <a-box position="-3 2.85 0" width="0.3" height="1.3" depth="1.2"
+                material="src: #house-wall-tex; repeat: 0.25 0.5; roughness: 0.8"></a-box>
+
+            <!-- Ensuite Washroom Partition -->
+            <a-box position="-10 1.75 -2.3" width="0.3" height="3.5" depth="3.4"
+                material="src: #house-wall-tex; repeat: 0.25 1.5; roughness: 0.8"></a-box>
+            <a-box position="-10 1.75 2.3" width="0.3" height="3.5" depth="3.4"
+                material="src: #house-wall-tex; repeat: 0.25 1.5; roughness: 0.8"></a-box>
+            <a-box position="-10 2.85 0" width="0.3" height="1.3" depth="1.2"
+                material="src: #house-wall-tex; repeat: 0.25 0.5; roughness: 0.8"></a-box>
+
+            <!-- Washroom Door (Hinged at z=-0.6) -->
+            <a-entity position="-10 0.2 -0.6" rotation="0 30 0">
+                <a-box position="0 1.1 0.6" width="0.1" height="2.2" depth="1.2" color="#8B4513"></a-box>
+                <a-sphere position="0.08 1 1.05" radius="0.05" color="#DAA520"></a-sphere>
+                <a-sphere position="-0.08 1 1.05" radius="0.05" color="#DAA520"></a-sphere>
+            </a-entity>
+
+            <!-- MODERN WASHROOM FIXTURES (Aligned along far wall x=-13) -->
+            <a-entity position="-12.85 0 0">
+                <!-- Wall-Hung Modern Toilet (WC) -->
+                <a-gltf-model src="#toilet-model" position="0.45 0 -2.6" rotation="0 90 0" scale="1 1 1"></a-gltf-model>
+
+                <!-- Floating Vanity & Vessel Sink -->
+                <a-entity position="0 0 0">
+                    <a-box position="0.35 0.6 0" width="0.7" height="0.3" depth="1" color="#3E2723"></a-box>
+                    <!-- Cabinet -->
+                    <a-cylinder position="0.35 0.82 0" radius="0.18" height="0.15" color="#FFF"></a-cylinder>
+                    <!-- Sink -->
+                    <a-cylinder position="0.15 1 0" radius="0.01" height="0.2" color="#888"></a-cylinder>
+                    <!-- Faucet -->
+
+                    <!-- Backlit Mirror -->
+                    <a-box position="0.05 1.8 0" width="0.02" height="1.8" depth="1.4" color="#333"></a-box>
+                    <a-box position="0.06 1.8 0" width="0.01" height="1.7" depth="1.3" color="#ADD8E6"
+                        material="metalness: 0.9; roughness: 0.1; emissive: #ADD8E6; emissiveIntensity: 0.2"></a-box>
+                </a-entity>
+
+                <!-- Premium Rain Shower -->
+                <a-entity position="0 0 2.8">
+                    <!-- Glass Side (Front) -->
+                    <a-box position="1 1.75 0.9" width="2" height="3.5" depth="0.05" color="#ADD8E6"
+                        material="opacity: 0.4; transparent: true"></a-box>
+                    <!-- Glass Side (Right) -->
+                    <a-box position="2 1.75 0" width="0.05" height="3.5" depth="1.8" color="#ADD8E6"
+                        material="opacity: 0.4; transparent: true"></a-box>
+
+                    <!-- Frames -->
+                    <a-box position="2 1.75 0.9" width="0.07" height="3.5" depth="0.07" color="#333"></a-box>
+                    <a-box position="0 1.75 0.9" width="0.07" height="3.5" depth="0.07" color="#333"></a-box>
+                    <a-box position="2 1.75 -0.9" width="0.07" height="3.5" depth="0.07" color="#333"></a-box>
+                    <a-box position="1 3.4 0.9" width="2" height="0.05" depth="0.07" color="#333"></a-box>
+                    <a-box position="2 3.4 0" width="0.07" height="0.05" depth="1.8" color="#333"></a-box>
+
+                    <!-- Rain Head -->
+                    <a-box position="1 3.3 0" width="0.4" height="0.02" depth="0.4" color="#BBB"></a-box>
+                    <a-cylinder position="1 3.4 0" radius="0.02" height="0.2" color="#888"></a-cylinder>
+                </a-entity>
+
+                <!-- Towel Rack -->
+                <a-entity position="0.05 1.5 1.3" rotation="0 90 0">
+                    <a-cylinder radius="0.01" height="0.8" rotation="90 0 0" color="#888"></a-cylinder>
+                    <a-box position="0.1 -0.2 0" width="0.02" height="0.6" depth="0.4" color="#FFF"
+                        rotation="0 0 10"></a-box> <!-- Towel -->
+                </a-entity>
+            </a-entity>
+
+            <!-- KITCHEN (Right: 5.75, 0) Size: 5.2w x 8d -->
+            <!-- Front Wall (Butted at x=3.15 and x=8.35) -->
+            <a-box position="5.75 1.75 4" width="5.2" height="3.5" depth="0.3" mixin="wall-mat"></a-box>
+            <!-- Back Wall -->
+            <a-box position="5.75 1.75 -4" width="5.2" height="3.5" depth="0.3" mixin="wall-mat"></a-box>
+            <!-- Partition Wall (Living/Kitchen) with Doorway -->
+            <a-box position="3 1.75 -2.3" width="0.3" height="3.5" depth="3.4"
+                material="src: #house-wall-tex; repeat: 0.25 1.5; roughness: 0.8"></a-box>
+            <a-box position="3 1.75 2.3" width="0.3" height="3.5" depth="3.4"
+                material="src: #house-wall-tex; repeat: 0.25 1.5; roughness: 0.8"></a-box>
+            <a-box position="3 2.85 0" width="0.3" height="1.3" depth="1.2"
+                material="src: #house-wall-tex; repeat: 0.25 0.5; roughness: 0.8"></a-box>
+
+            <!-- GARAGE (Far Right: 10.5, 0) Size: 5w x 8d attached -->
+            <!-- Front Wall (Garage Door opening / Butted at x=8.65 and x=13.35) -->
+            <a-box position="13.1 1.75 4" width="0.5" height="3.5" depth="0.31"
+                material="src: #house-wall-tex; repeat: 0.25 1.5; roughness: 0.8"></a-box>
+            <a-box position="8.9 1.75 4" width="0.5" height="3.5" depth="0.31"
+                material="src: #house-wall-tex; repeat: 0.25 1.5; roughness: 0.8"></a-box>
+            <a-box position="11 3.25 4" width="3.7" height="0.5" depth="0.31"
+                material="src: #house-wall-tex; repeat: 1.5 0.25; roughness: 0.8"></a-box>
+            <!-- Garage Door (Visual) - OPEN -->
+            <a-box position="11 3 2.5" rotation="-90 0 0" width="3" height="3" depth="0.1" color="#333"
+                material="roughness:0.5; metalness:0.5"></a-box>
+
+            <!-- Back Wall -->
+            <a-box position="11 1.75 -4" width="5.3" height="3.5" depth="0.3" mixin="wall-mat"></a-box>
+            <!-- Right End Wall -->
+            <a-box position="13.5 1.75 0" width="0.3" height="3.5" depth="8.3" mixin="wall-mat"></a-box>
+            <!-- Partition Wall (Kitchen/Garage) -->
+            <a-box position="8.5 1.75 0" width="0.3" height="3.5" depth="8.1"
+                material="src: #house-wall-tex; repeat: 0.25 3; roughness: 0.8"></a-box>
+
+            <!-- CEILINGS (y=3.5) -->
+            <!-- Bedroom Ceiling (Expanded) -->
+            <a-box position="-8 3.5 0" width="10" height="0.1" depth="8.3"
+                material="src: #ceiling-tex; repeat: 4 3; roughness: 0.9"></a-box>
+            <!-- Living Room Ceiling -->
+            <a-box position="0 3.5 0" width="6" height="0.1" depth="8.3"
+                material="src: #ceiling-tex; repeat: 2 3; roughness: 0.9"></a-box>
+            <!-- Kitchen Ceiling -->
+            <a-box position="6 3.5 0" width="6" height="0.1" depth="8.3"
+                material="src: #ceiling-tex; repeat: 2 3; roughness: 0.9"></a-box>
+            <!-- Garage Ceiling -->
+            <a-box position="11 3.5 0" width="5.3" height="0.1" depth="8.3"
+                material="src: #ceiling-tex; repeat: 2 3; roughness: 0.9"></a-box>
+
+            <!-- MODERN FLAT ROOF -->
+            <a-box id="roof" position="0.25 3.7 0" width="28.5" height="0.2" depth="10.5" color="#333"
+                material="roughness: 0.8; metalness: 0.2"></a-box>
+
+
+            <!-- LOCAL LIGHTING -->
+            <!-- Front Porch Light -->
+            <a-sphere position="0 3.2 4.2" radius="0.1" color="yellow" material="emissive: yellow"></a-sphere>
+            <a-light type="point" intensity="0.5" distance="5" color="#FFD700" position="0 3 5"></a-light>
+
+            <!-- Living Room Light (Warm) -->
+            <a-light type="point" intensity="0.6" distance="8" color="#FFFACD" position="0 3 0"></a-light>
+
+            <!-- Bedroom Light (Soft/Warm) -->
+            <a-light type="point" intensity="0.5" distance="6" color="#FFDAB9" position="-6 3 -1.5"></a-light>
+
+            <!-- Kitchen Light (Bright/Cool) -->
+            <a-light type="point" intensity="0.7" distance="8" color="#E0FFFF" position="6 3 0"></a-light>
+
+            <!-- Garage Light (Industrial/Cool) -->
+            <a-light type="point" intensity="0.6" distance="8" color="#FFF" position="11.25 3 0"></a-light>
+
+            <!-- CEILING FANS -->
+            <!-- Living Room Fan -->
+            <a-entity position="0 3.4 0"
+                animation="property: rotation; to: 0 360 0; loop: true; dur: 2000; easing: linear">
+                <a-cylinder color="#333" height="0.1" radius="0.1"></a-cylinder>
+                <a-box color="#8B4513" position="0.6 0 0" width="1.2" height="0.02" depth="0.15"></a-box>
+                <a-box color="#8B4513" position="-0.6 0 0" width="1.2" height="0.02" depth="0.15"></a-box>
+                <a-box color="#8B4513" position="0 0 0.6" width="0.15" height="0.02" depth="1.2"></a-box>
+                <a-box color="#8B4513" position="0 0 -0.6" width="0.15" height="0.02" depth="1.2"></a-box>
+            </a-entity>
+
+            <!-- Bedroom Fan (Position 1 over bed) -->
+            <a-entity position="-6 3.4 -0.5"
+                animation="property: rotation; to: 0 360 0; loop: true; dur: 2000; easing: linear">
+                <a-cylinder color="#333" height="0.1" radius="0.1"></a-cylinder>
+                <a-box color="#FFF" position="0.6 0 0" width="1.2" height="0.02" depth="0.15"></a-box>
+                <a-box color="#FFF" position="-0.6 0 0" width="1.2" height="0.02" depth="0.15"></a-box>
+                <a-box color="#FFF" position="0 0 0.6" width="0.15" height="0.02" depth="1.2"></a-box>
+                <a-box color="#FFF" position="0 0 -0.6" width="0.15" height="0.02" depth="1.2"></a-box>
+            </a-entity>
+
+            <!-- Kitchen Fan -->
+            <a-entity position="6 3.4 0"
+                animation="property: rotation; to: 0 360 0; loop: true; dur: 1500; easing: linear">
+                <a-cylinder color="#888" height="0.1" radius="0.1"></a-cylinder>
+                <a-box color="silver" position="0.6 0 0" width="1.2" height="0.02" depth="0.15"></a-box>
+                <a-box color="silver" position="-0.6 0 0" width="1.2" height="0.02" depth="0.15"></a-box>
+                <a-box color="silver" position="0 0 0.6" width="0.15" height="0.02" depth="1.2"></a-box>
+                <a-box color="silver" position="0 0 -0.6" width="0.15" height="0.02" depth="1.2"></a-box>
+            </a-entity>
+
+
+
+
+            <!-- INTERIOR DOORS -->
+            <!-- Bedroom Door (Hinged at z=-0.6) -->
+            <a-entity position="-3 0.2 -0.6" rotation="0 20 0">
+                <!-- Door Leaf -->
+                <a-box position="0 1.1 0.6" width="0.1" height="2.2" depth="1.2" color="#8B4513"></a-box>
+                <!-- Handle -->
+                <a-sphere position="0.08 1 1.05" radius="0.05" color="#DAA520"></a-sphere>
+                <a-sphere position="-0.08 1 1.05" radius="0.05" color="#DAA520"></a-sphere>
+            </a-entity>
+
+            <!-- Kitchen Door (Hinged at z=-0.6) -->
+            <a-entity position="3 0.2 -0.6" rotation="0 -20 0">
+                <!-- Door Leaf -->
+                <a-box position="0 1.1 0.6" width="0.1" height="2.2" depth="1.2" color="#8B4513"></a-box>
+                <!-- Handle -->
+                <a-sphere position="0.08 1 1.05" radius="0.05" color="#DAA520"></a-sphere>
+                <a-sphere position="-0.08 1 1.05" radius="0.05" color="#DAA520"></a-sphere>
+            </a-entity>
+
+            <!-- Living Room Front Door (Hinged at x=-1) -->
+            <a-entity position="-1 0.2 4" rotation="0 -25 0">
+                <!-- Door Leaf -->
+                <a-box position="1 1.25 0" width="2" height="2.5" depth="0.1" color="#8B4513"></a-box>
+                <!-- Handle -->
+                <a-sphere position="1.8 1.1 0.08" radius="0.06" color="#DAA520"></a-sphere>
+                <a-sphere position="1.8 1.1 -0.08" radius="0.06" color="#DAA520"></a-sphere>
+            </a-entity>
+
+            <!-- INTERIOR FURNITURE -->
+
+            <!-- LIVING ROOM (x=0) -->
+            <a-entity position="0 0 0">
+                <!-- Sofa (Centered and Facing TV) -->
+                <a-entity position="0 0.3 -2" rotation="0 -90 0">
+                    <a-gltf-model src="#sofa-model" scale="0.006 0.006 0.006"></a-gltf-model>
+                </a-entity>
+
+
+                <!-- TV Stand & TV (Back Wall, Facing Sofa) -->
+                <a-gltf-model src="#tv-model" position="0 2 -3.6" rotation="0 0 0" scale="1 1 1"></a-gltf-model>
+
+                <!-- Rug & Lights -->
+                <a-circle position="0 0.01 -2.5" radius="2" rotation="-90 0 0" color="#CD853F" segments="64"></a-circle>
+
+                <!-- Floor Lamp (Corner) -->
+                <a-entity position="-2.6 0 3.6">
+                    <a-cylinder radius="0.05" height="1.8" color="#333"></a-cylinder>
+                    <a-cone position="0 1.2 0" radius-bottom="0.25" radius-top="0.1" height="0.4" color="#FFFACD"
+                        material="emissive: #FFFACD; emissiveIntensity: 0.2"></a-cone>
+                </a-entity>
+
+                <!-- Modern Ceiling Fixture (Living Room) -->
+                <a-gltf-model src="#light-bulb-model" position="0 1.5 -1.5" scale="0.05 0.05 0.05"></a-gltf-model>
+
+                <!-- Wall Art -->
+                <a-plane position="-2.84 2 2.2" rotation="0 90 0" width="1.5" height="1.2"
+                    material="src: #wall-frame-2-tex; roughness: 0.8"></a-plane> <!-- Painting Left -->
+                <a-plane position="2.84 2 1.5" rotation="0 -90 0" width="1.5" height="1.2"
+                    material="src: #wall-frame-1-tex; roughness: 0.8"></a-plane> <!-- Painting Right -->
+            </a-entity>
+
+            <!-- BEDROOM (x=-6) -->
+            <a-entity position="-6 0.205 0">
+                <!-- 3D Bed Model (Aligned with original footprint) -->
+                <a-entity position="0 0.1 -1" rotation="0 0 0">
+                    <a-gltf-model src="#vilga-bed-model" scale="1 1 1"></a-gltf-model>
+                </a-entity>
+
+                <!-- Nightstands & Bedside Lamps -->
+                <a-entity position="-1.4 0 -2">
+                    <a-box position="0 0.3 0" width="0.6" height="0.6" depth="0.5" color="#5D4037"></a-box>
+                    <!-- Lamp -->
+                    <a-cylinder position="0 0.65 0" radius="0.02" height="0.1" color="#333"></a-cylinder>
+                    <a-sphere position="0 0.75 0" radius="0.12" color="#FFFACD"
+                        material="emissive: #FFFACD; emissiveIntensity: 0.1"></a-sphere>
+                </a-entity>
+                <a-entity position="1.4 0 -2">
+                    <a-box position="0 0.3 0" width="0.6" height="0.6" depth="0.5" color="#5D4037"></a-box>
+                    <!-- Lamp -->
+                    <a-cylinder position="0 0.65 0" radius="0.02" height="0.1" color="#333"></a-cylinder>
+                    <a-sphere position="0 0.75 0" radius="0.12" color="#FFFACD"
+                        material="emissive: #FFFACD; emissiveIntensity: 0.1"></a-sphere>
+                </a-entity>
+
+                <!-- Dresser (Chest of Drawers) -->
+                <a-entity position="2.55 0 1.5" rotation="0 -90 0">
+                    <a-box position="0 0.5 0" width="1.8" height="1" depth="0.6" color="#5D4037"></a-box>
+                    <!-- Drawer Details -->
+                    <a-box position="0 0.8 0.31" width="1.6" height="0.2" depth="0.01" color="#3E2723"></a-box>
+                    <a-box position="0 0.5 0.31" width="1.6" height="0.2" depth="0.01" color="#3E2723"></a-box>
+                    <a-box position="0 0.2 0.31" width="1.6" height="0.2" depth="0.01" color="#3E2723"></a-box>
+                    <!-- Flowers on Dresser -->
+                    <a-entity position="0.6 1.1 0.1">
+                        <a-cylinder radius="0.06" height="0.15" color="#EEE"></a-cylinder> <!-- Vase -->
+                        <a-sphere position="0 0.12 0" radius="0.08" color="#FF69B4"></a-sphere> <!-- Flowers -->
+                    </a-entity>
+                </a-entity>
+
+                <!-- Wall-Mounted Mirror Above Dresser -->
+                <a-box position="2.84 1.8 1.5" rotation="0 90 0" width="1.2" height="1.2" depth="0.02" color="#ADD8E6"
+                    material="metalness: 0.8; roughness: 0.2"></a-box>
+
+                <!-- Decorations -->
+                <a-plane position="0 2 -3.84" width="2" height="1.2"
+                    material="src: #wall-frame-3-tex; roughness: 0.8"></a-plane> <!-- Landscape Wall Art -->
+
+                <!-- Ceiling Light Fixture (Bedroom behind bed) -->
+                <a-gltf-model src="#light-bulb-model" position="0 1.4 -2.5" scale="0.05 0.05 0.05"></a-gltf-model>
+            </a-entity>
+
+            <!-- KITCHEN (x=6) -->
+            <a-entity position="6 0 0">
+                <!-- Counters & Base Cabinets -->
+                <a-box position="0 0.45 -3.5" width="5" height="0.9" depth="0.6" color="#EEE"></a-box>
+                <a-box position="2.2 0.45 -1" width="0.6" height="0.9" depth="4.5" color="#EEE"></a-box>
+                <a-box position="0 0.9 -3.5" width="5.1" height="0.05" depth="0.7" color="#FFF"></a-box>
+                <!-- Countertop -->
+                <a-box position="2.2 0.9 -1" width="0.7" height="0.05" depth="4.6" color="#FFF"></a-box>
+                <!-- Countertop -->
+
+                <!-- Upper Cabinets -->
+                <a-box position="0 2.5 -3.7" width="4.5" height="0.8" depth="0.4" color="#EEE"></a-box>
+                <a-box position="2.35 2.5 -1" width="0.3" height="0.8" depth="4" color="#EEE"></a-box>
+
+                <!-- Fridge -->
+                <a-gltf-model src="#smart-fridge-model" position="-1.0 0 -3.5" rotation="0 0 0"
+                    scale="0.5 0.5 0.5"></a-gltf-model>
+                <!-- Handle -->
+
+                <!-- Stove & Oven -->
+                <a-entity position="0 0.45 -3.5">
+                    <a-box width="0.8" height="0.9" depth="0.65" color="#333"></a-box> <!-- Oven Body -->
+                    <a-box position="0 0.48 0" width="0.8" height="0.05" depth="0.65" color="#222"></a-box>
+                    <!-- Cooktop -->
+                    <!-- Burners -->
+                    <a-cylinder position="-0.2 0.51 0.15" radius="0.1" height="0.02" color="#111"></a-cylinder>
+                    <a-cylinder position="0.2 0.51 0.15" radius="0.1" height="0.02" color="#111"></a-cylinder>
+                    <a-cylinder position="-0.2 0.51 -0.15" radius="0.1" height="0.02" color="#111"></a-cylinder>
+                    <a-cylinder position="0.2 0.51 -0.15" radius="0.1" height="0.02" color="#111"></a-cylinder>
+                    <!-- Oven Door & Handle -->
+                    <a-box position="0 0 0.33" width="0.7" height="0.6" depth="0.02" color="#444"></a-box>
+                    <a-box position="0 0.25 0.35" width="0.5" height="0.05" depth="0.05" color="#888"></a-box>
+                </a-entity>
+
+                <!-- Microwave -->
+                <a-box position="1.5 1.15 -3.5" width="0.8" height="0.4" depth="0.5" color="#222"></a-box>
+                <a-box position="1.15 1.15 -3.2" width="0.05" height="0.3" depth="0.1" color="#888"></a-box>
+
+                <!-- Dining Set (Kitchen) - realistic round table + 4 chairs -->
+                <a-entity id="dining-set" position="-0.5 0 1.5">
+                    <!-- Round table top -->
+                    <a-cylinder id="dining-table-top" position="0 0.78 0" radius="0.8" height="0.06"
+                        color="#8B4513"></a-cylinder>
+                    <!-- Central table leg -->
+                    <a-cylinder id="dining-table-leg" position="0 0.38 0" radius="0.08" height="0.8"
+                        color="#5D4037"></a-cylinder>
+
+                    <!-- Small place settings for realism -->
+                    <a-entity id="tableware" position="0 0 0">
+                        <a-cylinder position="0.45 0.82 0.45" radius="0.12" height="0.02" color="#FFF"></a-cylinder>
+                        <a-cylinder position="-0.45 0.82 0.45" radius="0.12" height="0.02" color="#FFF"></a-cylinder>
+                        <a-cylinder position="0.45 0.82 -0.45" radius="0.12" height="0.02" color="#FFF"></a-cylinder>
+                        <a-cylinder position="-0.45 0.82 -0.45" radius="0.12" height="0.02" color="#FFF"></a-cylinder>
+                    </a-entity>
+
+                    <!-- Four chairs from chair-New.glb model positioned around dining table -->
+                    <a-entity id="dining-chairs">
+                        <!-- Front Chair (South) facing North -->
+                        <a-gltf-model src="#chair-model" position="0 0.2 -1.3" rotation="0 5 0"
+                            scale="1 1 1"></a-gltf-model>
+                        <!-- Back Chair (North) facing South -->
+                        <a-gltf-model src="#chair-model" position="0 0.2 1.3" rotation="0 185 0"
+                            scale="1 1 1"></a-gltf-model>
+                        <!-- Right Chair (East) facing West -->
+                        <a-gltf-model src="#chair-model" position="1.3 0.2 0" rotation="0 -85 0"
+                            scale="1 1 1"></a-gltf-model>
+                        <!-- Left Chair (West) facing East -->
+                        <a-gltf-model src="#chair-model" position="-1.3 0.2 0" rotation="0 95 0"
+                            scale="1 1 1"></a-gltf-model>
+                    </a-entity>
+                </a-entity>
+
+                <!-- Cooking Essentials -->
+                <a-cylinder position="0.2 0.98 -3.5" radius="0.12" height="0.1" color="silver"></a-cylinder>
+                <!-- Pot -->
+                <a-box position="2.2 0.95 0" width="0.4" height="0.02" depth="0.6" color="#DEB887"></a-box>
+                <!-- Prep Area -->
+            </a-entity>
+
+            <!-- GARAGE (centered at x=11.0) -->
+            <a-entity position="11 0 0">
+                <!-- Car (resting on concrete garage floor at y=0.205) - position set to origin so component can auto-center -->
+                <a-gltf-model id="garage-car" position="0 0.205 0" rotation="0 180 0" scale="0.35 0.35 0.35"
+                    src="#car-model" vehicle="groundY: 0.205; yOffset: 0.01"></a-gltf-model>
+            </a-entity>
+
+        </a-entity>
+
+        <!-- OUTDOOR FEATURES -->
+
+        <!-- Swimming Pool (Front Left Yard: X=-12, Z=12) -->
+        <a-entity position="-12 0.1 12">
+            <!-- Pool Deck -->
+            <a-box position="0 0 0" width="12" height="0.1" depth="8" color="#DEB887"
+                material="src: #wall-tex; repeat: 4 4"></a-box>
+            <!-- Water Basin -->
+            <a-box id="pool-water" position="0 0.05 0" width="10" height="0.05" depth="6" color="#00BFFF" opacity="0.85"
+                water-animation="speed:2"></a-box>
+            <!-- Coping / Edges -->
+            <a-box position="0 0.1 -3.2" width="10.4" height="0.1" depth="0.4" color="#FFF"></a-box>
+            <a-box position="0 0.1 3.2" width="10.4" height="0.1" depth="0.4" color="#FFF"></a-box>
+            <a-box position="-5.2 0.1 0" width="0.4" height="0.1" depth="6.8" color="#FFF"></a-box>
+            <a-box position="5.2 0.1 0" width="0.4" height="0.1" depth="6.8" color="#FFF"></a-box>
+            <!-- Ladder -->
+            <a-entity position="-4.5 0.5 2.5" rotation="0 90 0">
+                <a-cylinder position="0 0.5 0" radius="0.05" height="1.5" color="silver"></a-cylinder>
+                <a-cylinder position="0.5 0.5 0" radius="0.05" height="1.5" color="silver"></a-cylinder>
+                <a-cylinder position="0.25 0.2 0" rotation="0 0 90" radius="0.03" height="0.5"
+                    color="silver"></a-cylinder>
+                <a-cylinder position="0.25 0.6 0" rotation="0 0 90" radius="0.03" height="0.5"
+                    color="silver"></a-cylinder>
+                <a-cylinder position="0.25 1.0 0" rotation="0 0 90" radius="0.03" height="0.5"
+                    color="silver"></a-cylinder>
+            </a-entity>
+        </a-entity>
+
+        <!-- Landscaping / Trees -->
+        <a-entity id="foliage">
+            <!-- Front Yard Trees replaced with tree.glb -->
+            <a-gltf-model src="#tree-model" position="-16.5 0 4" rotation="0 0 0" scale="12 12 12"></a-gltf-model>
+            <a-gltf-model src="#tree-model" position="15 0 14" rotation="0 0 0" scale="12 12 12"></a-gltf-model>
+
+            <!-- Backyard Trees replaced with tree.glb -->
+            <a-gltf-model src="#tree-model" position="-16.5 0 -16.5" rotation="0 0 0" scale="12 12 12"></a-gltf-model>
+            <a-gltf-model src="#tree-model" position="16.5 0 -16.5" rotation="0 0 0" scale="12 12 12"></a-gltf-model>
+        </a-entity>
+
+    </a-scene>
+</body>
+
+</html>
